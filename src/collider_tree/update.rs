@@ -9,6 +9,7 @@ use crate::{
     },
     collision::collider::EnlargedAabb,
     data_structures::bit_vec::BitVec,
+    disabling::{AllowDisabled, Disabling, DisablingAppExt, LifecycleEvent},
     dynamics::solver::solver_body::SolverBody,
     prelude::*,
     schedule::LastPhysicsTick,
@@ -128,7 +129,7 @@ impl<C: AnyCollider> Plugin for ColliderTreeUpdatePlugin<C> {
         //       we despawn a disabled collider, which causes Case 4 to trigger first.
         //       Ideally Case 4 would not trigger for despawned entities.
         // TODO: Clean up the edge case described above.
-        app.add_observer(remove_from_tree_on::<Remove, C, Allow<Disabled>>);
+        app.add_observer(remove_from_tree_on::<Remove, C, AllowDisabled>);
 
         // Case 3
         app.add_observer(
@@ -192,14 +193,14 @@ impl<C: AnyCollider> Plugin for ColliderTreeUpdatePlugin<C> {
 
         // Cases 4
         // Note: We use `Replace` here to run before Case 2.
-        app.add_observer(
-            add_to_tree_on::<Replace, Disabled, (Without<ColliderDisabled>, Allow<Disabled>)>,
+        app.add_disabling_observer(
+            add_to_tree_on::<Replace, Disabled, (Without<ColliderDisabled>, AllowDisabled)>,
         );
         app.add_observer(add_to_tree_on::<Replace, ColliderDisabled, ()>);
 
         // Case 5
-        app.add_observer(
-            remove_from_tree_on::<Add, Disabled, (Without<ColliderDisabled>, Allow<Disabled>)>,
+        app.add_disabling_observer(
+            remove_from_tree_on::<Add, Disabled, (Without<ColliderDisabled>, AllowDisabled)>,
         );
         app.add_observer(remove_from_tree_on::<Add, ColliderDisabled, ()>);
 
@@ -401,9 +402,10 @@ impl<C: AnyCollider> Plugin for ColliderTreeUpdatePlugin<C> {
 }
 
 /// Adds a collider to the appropriate collider tree when the event `E` is triggered.
-fn add_to_tree_on<E: EntityEvent, B: Bundle, F: QueryFilter>(
+fn add_to_tree_on<E: LifecycleEvent, B: Bundle, F: QueryFilter>(
     trigger: On<E, B>,
-    body_query: Query<(&RigidBody, Has<RigidBodyDisabled>), Allow<Disabled>>,
+    disabling: Disabling,
+    body_query: Query<(&RigidBody, Has<RigidBodyDisabled>), AllowDisabled>,
     mut collider_query: Query<
         (
             Option<&ColliderOf>,
@@ -420,6 +422,10 @@ fn add_to_tree_on<E: EntityEvent, B: Bundle, F: QueryFilter>(
     mut moved_proxies: ResMut<MovedProxies>,
 ) {
     let entity = trigger.event_target();
+
+    if disabling.remains_without(entity, trigger.trigger().components) {
+        return;
+    }
 
     let Ok((
         collider_of,

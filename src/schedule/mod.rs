@@ -8,6 +8,7 @@ pub use time::*;
 
 use core::time::Duration;
 
+use crate::disabling::DisablingAppExt;
 // For doc links
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -123,6 +124,10 @@ impl Plugin for PhysicsSchedulePlugin {
             schedule,
             assert_components_finite.in_set(PhysicsSystems::First),
         );
+    }
+
+    fn finish(&self, app: &mut App) {
+        app.assert_disabling_components_observed();
     }
 }
 

@@ -514,6 +514,7 @@ pub mod collision;
 #[cfg(feature = "debug-plugin")]
 pub mod debug_render;
 pub mod diagnostics;
+pub mod disabling;
 pub mod dynamics;
 pub mod interpolation;
 pub mod math;

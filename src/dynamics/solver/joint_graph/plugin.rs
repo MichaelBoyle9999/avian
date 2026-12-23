@@ -3,6 +3,7 @@ use core::marker::PhantomData;
 use crate::{
     collision::contact_types::ContactId,
     data_structures::pair_key::PairKey,
+    disabling::{AllowDisabled, Disabling, DisablingAppExt, LifecycleEvent},
     dynamics::{
         joints::EntityConstraint,
         solver::{
@@ -84,21 +85,21 @@ impl<T: Component + EntityConstraint<2>> Plugin for JointGraphPlugin<T> {
 
         if !already_initialized {
             // Remove the joint from the joint graph when it is disabled.
-            app.add_observer(remove_joint_from_graph::<Add, (Disabled, JointDisabled)>);
+            app.add_disabling_observer(remove_joint_from_graph::<Add, (Disabled, JointDisabled)>);
 
             // Remove contacts between bodies when the `JointCollisionDisabled` component is added.
             app.add_observer(on_disable_joint_collision);
         }
 
-        // Add the joint back to the joint graph when `Disabled` is removed.
-        app.add_observer(
+        // Add the joint back to the joint graph when its last disabling component is removed.
+        app.add_disabling_observer(
             add_joint_to_graph::<
                 T,
                 Remove,
                 Disabled,
                 (
                     With<JointComponentId>,
-                    Or<(With<Disabled>, Without<Disabled>)>,
+                    AllowDisabled,
                     Without<JointDisabled>,
                 ),
             >,
@@ -118,19 +119,24 @@ impl<T: Component + EntityConstraint<2>> Plugin for JointGraphPlugin<T> {
 
 fn add_joint_to_graph<
     T: Component + EntityConstraint<2>,
-    E: EntityEvent,
+    E: LifecycleEvent,
     B: Bundle,
     F: QueryFilter,
 >(
     trigger: On<E, B>,
+    disabling: Disabling,
     query: Query<(&T, Has<JointCollisionDisabled>), F>,
     mut commands: Commands,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
     mut contact_graph: ResMut<ContactGraph>,
     mut joint_graph: ResMut<JointGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,
 ) {
     let entity = trigger.event_target();
+
+    if disabling.remains_without(entity, trigger.trigger().components) {
+        return;
+    }
 
     let Ok((joint, collision_disabled)) = query.get(entity) else {
         return;
@@ -163,7 +169,7 @@ fn add_joint_to_graph<
 fn remove_joint_from_graph<E: EntityEvent, B: Bundle>(
     trigger: On<E, B>,
     mut commands: Commands,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
     contact_graph: ResMut<ContactGraph>,
     mut joint_graph: ResMut<JointGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,
@@ -299,7 +305,7 @@ fn on_disable_joint_collision(
 fn on_change_joint_entities<T: Component + EntityConstraint<2>>(
     query: Query<(Entity, &T), Changed<T>>,
     mut commands: Commands,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
     mut joint_graph: ResMut<JointGraph>,
     mut contact_graph: ResMut<ContactGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,

@@ -26,6 +26,7 @@ use system_param::ThreadLocalContactStatusBits;
 use core::marker::PhantomData;
 
 use crate::{
+    disabling::{AllowDisabled, DisablingAppExt},
     dynamics::solver::{
         ContactConstraints,
         constraint_graph::ConstraintGraph,
@@ -152,7 +153,7 @@ where
 
         if !already_initialized {
             // Remove collision pairs when colliders are disabled or removed.
-            app.add_observer(remove_collider_on::<Add, (Disabled, ColliderDisabled)>);
+            app.add_disabling_observer(remove_collider_on::<Add, (Disabled, ColliderDisabled)>);
             app.add_observer(remove_collider_on::<Remove, ColliderMarker>);
 
             // Add colliders to the constraint graph when `Sensor` is removed,
@@ -164,7 +165,7 @@ where
             // Add contacts to the constraint graph when a body is enabled,
             // and remove them when a body is disabled.
             app.add_observer(on_body_remove_rigid_body_disabled);
-            app.add_observer(on_disable_body);
+            app.add_disabling_observer(on_disable_body);
 
             // Remove contacts when the body body is disabled or `RigidBody` is replaced or removed.
             app.add_observer(remove_body_on::<Insert, RigidBody>);
@@ -404,11 +405,8 @@ fn remove_collider(
     joint_graph: &JointGraph,
     constraint_graph: &mut ConstraintGraph,
     mut islands: Option<&mut PhysicsIslands>,
-    body_islands: &mut Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
-    colliding_entities_query: &mut Query<
-        &mut CollidingEntities,
-        Or<(With<Disabled>, Without<Disabled>)>,
-    >,
+    body_islands: &mut Query<&mut BodyIslandNode, AllowDisabled>,
+    colliding_entities_query: &mut Query<&mut CollidingEntities, AllowDisabled>,
     message_writer: &mut MessageWriter<CollisionEnd>,
 ) {
     // TODO: Wake up the island of the other bodies.
@@ -465,12 +463,9 @@ fn remove_collider(
 fn remove_body_on<E: EntityEvent, B: Bundle>(
     trigger: On<E, B>,
     body_collider_query: Query<&RigidBodyColliders>,
-    mut colliding_entities_query: Query<
-        &mut CollidingEntities,
-        Or<(With<Disabled>, Without<Disabled>)>,
-    >,
+    mut colliding_entities_query: Query<&mut CollidingEntities, AllowDisabled>,
     mut message_writer: MessageWriter<CollisionEnd>,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
     mut islands: Option<ResMut<PhysicsIslands>>,
     mut constraint_graph: ResMut<ConstraintGraph>,
     mut contact_graph: ResMut<ContactGraph>,
@@ -511,10 +506,9 @@ fn remove_collider_on<E: EntityEvent, B: Bundle>(
     joint_graph: ResMut<JointGraph>,
     mut constraint_graph: ResMut<ConstraintGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
-    // TODO: Change this hack to include disabled entities with `Allows<T>` for 0.17
-    mut query: Query<&mut CollidingEntities, Or<(With<Disabled>, Without<Disabled>)>>,
-    collider_of: Query<&ColliderOf, Or<(With<Disabled>, Without<Disabled>)>>,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
+    mut query: Query<&mut CollidingEntities, AllowDisabled>,
+    collider_of: Query<&ColliderOf, AllowDisabled>,
     mut message_writer: MessageWriter<CollisionEnd>,
     mut commands: Commands,
 ) {
@@ -554,11 +548,8 @@ fn on_body_remove_rigid_body_disabled(
     mut contact_graph: ResMut<ContactGraph>,
     joint_graph: ResMut<JointGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
-    mut colliding_entities_query: Query<
-        &mut CollidingEntities,
-        Or<(With<Disabled>, Without<Disabled>)>,
-    >,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
+    mut colliding_entities_query: Query<&mut CollidingEntities, AllowDisabled>,
     mut message_writer: MessageWriter<CollisionEnd>,
 ) {
     let Ok(colliders) = body_collider_query.get(trigger.entity) else {
@@ -580,19 +571,16 @@ fn on_body_remove_rigid_body_disabled(
 }
 
 /// Removes the touching contacts of a body from the [`ConstraintGraph`] and [`PhysicsIslands`]
-/// when the body is disabled with [`Disabled`] or [`RigidBodyDisabled`].
+/// when the body is disabled with [`Disabled`], another disabling component, or [`RigidBodyDisabled`].
 fn on_disable_body(
     trigger: On<Add, (Disabled, RigidBodyDisabled)>,
-    body_collider_query: Query<&RigidBodyColliders, Or<(With<Disabled>, Without<Disabled>)>>,
+    body_collider_query: Query<&RigidBodyColliders, AllowDisabled>,
     mut constraint_graph: ResMut<ConstraintGraph>,
     mut contact_graph: ResMut<ContactGraph>,
     joint_graph: Res<JointGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
-    mut colliding_entities_query: Query<
-        &mut CollidingEntities,
-        Or<(With<Disabled>, Without<Disabled>)>,
-    >,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
+    mut colliding_entities_query: Query<&mut CollidingEntities, AllowDisabled>,
     mut message_writer: MessageWriter<CollisionEnd>,
 ) {
     let Ok(colliders) = body_collider_query.get(trigger.entity) else {
@@ -624,11 +612,8 @@ fn on_add_sensor(
     mut contact_graph: ResMut<ContactGraph>,
     joint_graph: Res<JointGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
-    mut colliding_entities_query: Query<
-        &mut CollidingEntities,
-        Or<(With<Disabled>, Without<Disabled>)>,
-    >,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
+    mut colliding_entities_query: Query<&mut CollidingEntities, AllowDisabled>,
     mut message_writer: MessageWriter<CollisionEnd>,
 ) {
     remove_collider(
@@ -651,11 +636,8 @@ fn on_remove_sensor(
     mut contact_graph: ResMut<ContactGraph>,
     joint_graph: ResMut<JointGraph>,
     mut islands: Option<ResMut<PhysicsIslands>>,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
-    mut colliding_entities_query: Query<
-        &mut CollidingEntities,
-        Or<(With<Disabled>, Without<Disabled>)>,
-    >,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
+    mut colliding_entities_query: Query<&mut CollidingEntities, AllowDisabled>,
     mut message_writer: MessageWriter<CollisionEnd>,
 ) {
     remove_collider(

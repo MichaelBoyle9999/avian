@@ -7,6 +7,7 @@ use crate::{
         contact_types::{ContactEdgeFlags, ContactId},
     },
     data_structures::{bit_vec::BitVec, pair_key::PairKey},
+    disabling::AllowDisabled,
     dynamics::solver::{
         constraint_graph::ConstraintGraph,
         islands::{BodyIslandNode, IslandId, PhysicsIslands, WakeIslands},
@@ -16,7 +17,6 @@ use crate::{
 };
 use bevy::{
     ecs::{
-        entity_disabling::Disabled,
         query::QueryData,
         system::{SystemParam, SystemParamItem, lifetimeless::Read},
     },
@@ -73,8 +73,7 @@ pub struct NarrowPhase<'w, 's, C: AnyCollider> {
     collider_query: Query<'w, 's, ColliderQuery<C>, Without<ColliderDisabled>>,
     colliding_entities_query: Query<'w, 's, &'static mut CollidingEntities>,
     body_query: Query<'w, 's, RigidBodyQuery, Without<RigidBodyDisabled>>,
-    body_islands:
-        Query<'w, 's, &'static mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+    body_islands: Query<'w, 's, &'static mut BodyIslandNode, AllowDisabled>,
     pub contact_graph: ResMut<'w, ContactGraph>,
     pub joint_graph: ResMut<'w, JointGraph>,
     pub constraint_graph: ResMut<'w, ConstraintGraph>,

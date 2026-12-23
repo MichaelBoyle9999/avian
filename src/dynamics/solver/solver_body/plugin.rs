@@ -7,6 +7,7 @@ use super::{SolverBody, SolverBodyInertia};
 use crate::{
     AngularVelocity, LinearVelocity, PhysicsSchedule, Position, RigidBody, RigidBodyActiveFilter,
     RigidBodyDisabled, Rotation, Sleeping, SolverSystems, Vector,
+    disabling::{AllowDisabled, Disabling, DisablingAppExt},
     dynamics::solver::{SolverDiagnostics, solver_body::SolverBodyFlags},
     prelude::{
         AppDiagnosticsExt, ComputedAngularInertia, ComputedCenterOfMass, ComputedMass, Dominance,
@@ -25,14 +26,14 @@ use crate::{
 /// A [`SolverBody`] is created for each dynamic and kinematic rigid body when:
 ///
 /// 1. The rigid body is created.
-/// 2. The rigid body is enabled by removing [`Disabled`]/[`RigidBodyDisabled`].
+/// 2. The rigid body is enabled by removing its last disabling component, such as [`Disabled`], or [`RigidBodyDisabled`].
 /// 3. The rigid body is woken up.
 /// 4. The rigid body is set to be dynamic or kinematic.
 ///
 /// A [`SolverBody`] is removed when:
 ///
 /// 1. The rigid body is removed.
-/// 2. The rigid body is disabled by adding [`Disabled`]/[`RigidBodyDisabled`].
+/// 2. The rigid body is disabled by adding a disabling component, such as [`Disabled`], or [`RigidBodyDisabled`].
 /// 3. The rigid body is put to sleep.
 /// 4. The rigid body is set to be static.
 pub struct SolverBodyPlugin;
@@ -51,24 +52,27 @@ impl Plugin for SolverBodyPlugin {
                 add_solver_body::<Without<Sleeping>>(In(trigger.entity), rb_query, commands);
             },
         );
-        app.add_observer(
+        app.add_disabling_observer(
             |trigger: On<Remove, Disabled>,
+             disabling: Disabling,
              rb_query: Query<
                 &RigidBody,
                 (
-                    // The body still has `Disabled` at this point,
-                    // and we need to include in the query to match against the entity.
-                    With<Disabled>,
+                    // The body is still disabled at this point.
+                    AllowDisabled,
                     Without<RigidBodyDisabled>,
                     Without<Sleeping>,
                 ),
             >,
              commands: Commands| {
-                add_solver_body::<(
-                    With<Disabled>,
-                    Without<RigidBodyDisabled>,
-                    Without<Sleeping>,
-                )>(In(trigger.entity), rb_query, commands);
+                if disabling.remains_without(trigger.entity, trigger.trigger().components) {
+                    return;
+                }
+                add_solver_body::<(AllowDisabled, Without<RigidBodyDisabled>, Without<Sleeping>)>(
+                    In(trigger.entity),
+                    rb_query,
+                    commands,
+                );
             },
         );
         app.add_observer(
@@ -91,7 +95,7 @@ impl Plugin for SolverBodyPlugin {
         );
 
         // Remove solver bodies when their associated rigid body is disabled or put to sleep.
-        app.add_observer(
+        app.add_disabling_observer(
             |trigger: On<Add, (Disabled, RigidBodyDisabled, Sleeping)>,
              deferred_world: DeferredWorld| {
                 remove_solver_body(In(trigger.entity), deferred_world);

@@ -53,6 +53,7 @@ use bevy::{
 use crate::{
     collision::contact_types::{ContactGraphInternal, ContactId},
     data_structures::stable_vec::StableVec,
+    disabling::{AllowDisabled, Disabling, DisablingAppExt},
     dynamics::solver::{
         joint_graph::{JointGraph, JointId},
         solver_body::SolverBody,
@@ -91,18 +92,15 @@ impl Plugin for IslandPlugin {
                 }
             },
         );
-        app.add_observer(
+        app.add_disabling_observer(
             |trigger: On<Replace, Disabled>,
-             rb_query: Query<
-                &RigidBody,
-                (
-                    // The body still has `Disabled` at this point,
-                    // and we need to include in the query to match against the entity.
-                    With<Disabled>,
-                    Without<RigidBodyDisabled>,
-                ),
-            >,
+             disabling: Disabling,
+             // The body is still disabled at this point.
+             rb_query: Query<&RigidBody, (Without<RigidBodyDisabled>, AllowDisabled)>,
              mut commands: Commands| {
+                if disabling.remains_without(trigger.entity, trigger.trigger().components) {
+                    return;
+                }
                 let Ok(rb) = rb_query.get(trigger.entity) else {
                     return;
                 };
@@ -117,16 +115,16 @@ impl Plugin for IslandPlugin {
         // Remove `BodyIslandNode` when any of the following happens:
         //
         // 1. `RigidBody` is removed.
-        // 2. `Disabled` or `RigidBodyDisabled` is added to the body.
+        // 2. A disabling component or `RigidBodyDisabled` is added to the body.
         // 3. The body becomes `RigidBody::Static`.
         app.add_observer(|trigger: On<Remove, RigidBody>, mut commands: Commands| {
             commands
                 .entity(trigger.entity)
                 .try_remove::<BodyIslandNode>();
         });
-        app.add_observer(
+        app.add_disabling_observer(
             |trigger: On<Insert, (Disabled, RigidBodyDisabled)>,
-             query: Query<&RigidBody, Or<(With<Disabled>, Without<Disabled>)>>,
+             query: Query<&RigidBody, AllowDisabled>,
              mut commands: Commands| {
                 if query.contains(trigger.entity) {
                     commands
@@ -156,7 +154,7 @@ impl Plugin for IslandPlugin {
 
 fn split_island(
     mut islands: ResMut<PhysicsIslands>,
-    mut body_islands: Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+    mut body_islands: Query<&mut BodyIslandNode, AllowDisabled>,
     body_colliders: Query<&RigidBodyColliders>,
     mut contact_graph: ResMut<ContactGraph>,
     mut joint_graph: ResMut<JointGraph>,
@@ -289,7 +287,7 @@ impl PhysicsIsland {
     #[inline]
     pub fn validate(
         &self,
-        body_islands: &Query<&BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        body_islands: &Query<&BodyIslandNode, AllowDisabled>,
         contact_graph: &ContactGraphInternal,
         joint_graph: &JointGraph,
     ) {
@@ -299,10 +297,7 @@ impl PhysicsIsland {
     }
 
     /// Validates the body linked list.
-    pub fn validate_bodies(
-        &self,
-        body_islands: &Query<&BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
-    ) {
+    pub fn validate_bodies(&self, body_islands: &Query<&BodyIslandNode, AllowDisabled>) {
         if self.head_body.is_none() {
             assert!(self.tail_body.is_none());
             assert_eq!(self.body_count, 0);
@@ -509,7 +504,7 @@ impl PhysicsIslands {
     pub fn add_contact(
         &mut self,
         contact_id: ContactId,
-        body_islands: &mut Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        body_islands: &mut Query<&mut BodyIslandNode, AllowDisabled>,
         contact_graph: &mut ContactGraph,
         joint_graph: &mut JointGraph,
     ) -> Option<&PhysicsIsland> {
@@ -590,7 +585,7 @@ impl PhysicsIslands {
     pub fn remove_contact(
         &mut self,
         contact_id: ContactId,
-        body_islands: &mut Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        body_islands: &mut Query<&mut BodyIslandNode, AllowDisabled>,
         contact_graph: &mut ContactGraphInternal,
         joint_graph: &JointGraph,
     ) -> &PhysicsIsland {
@@ -665,7 +660,7 @@ impl PhysicsIslands {
     pub fn add_joint(
         &mut self,
         joint_id: JointId,
-        body_islands: &mut Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        body_islands: &mut Query<&mut BodyIslandNode, AllowDisabled>,
         contact_graph: &mut ContactGraph,
         joint_graph: &mut JointGraph,
     ) -> Option<&PhysicsIsland> {
@@ -745,7 +740,7 @@ impl PhysicsIslands {
     pub fn remove_joint(
         &mut self,
         joint_id: JointId,
-        body_islands: &mut Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        body_islands: &mut Query<&mut BodyIslandNode, AllowDisabled>,
         contact_graph: &ContactGraph,
         joint_graph: &mut JointGraph,
     ) -> Option<&PhysicsIsland> {
@@ -811,7 +806,7 @@ impl PhysicsIslands {
         &mut self,
         body1: Entity,
         body2: Entity,
-        body_islands: &mut Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        body_islands: &mut Query<&mut BodyIslandNode, AllowDisabled>,
         contact_graph: &mut ContactGraph,
         joint_graph: &mut JointGraph,
     ) -> IslandId {
@@ -991,7 +986,7 @@ impl PhysicsIslands {
     pub fn split_island(
         &mut self,
         island_id: IslandId,
-        body_islands: &mut Query<&mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        body_islands: &mut Query<&mut BodyIslandNode, AllowDisabled>,
         body_colliders: &Query<&RigidBodyColliders>,
         contact_graph: &mut ContactGraph,
         joint_graph: &mut JointGraph,
@@ -1391,10 +1386,7 @@ impl BodyIslandNode {
                 use bevy::ecs::system::RunSystemOnce;
                 // TODO: This is probably quite inefficient.
                 let _ = world.run_system_once(
-                    move |bodies: Query<
-                        &BodyIslandNode,
-                        Or<(With<Disabled>, Without<Disabled>)>,
-                    >,
+                    move |bodies: Query<&BodyIslandNode, AllowDisabled>,
                           islands: Res<PhysicsIslands>,
                           contact_graph: Res<ContactGraph>,
                           joint_graph: Res<JointGraph>| {

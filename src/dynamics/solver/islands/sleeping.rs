@@ -6,7 +6,6 @@ use bevy::{
     app::{App, Plugin},
     ecs::{
         entity::Entity,
-        entity_disabling::Disabled,
         error::Result,
         lifecycle::{HookContext, Insert, Replace},
         observer::On,
@@ -28,6 +27,7 @@ use bevy::{
 
 use crate::{
     data_structures::bit_vec::BitVec,
+    disabling::AllowDisabled,
     dynamics::solver::{
         constraint_graph::ConstraintGraph,
         islands::{BodyIslandNode, IslandId, PhysicsIslands},
@@ -137,10 +137,7 @@ fn wake_on_replace_rigid_body(
 fn wake_on_enable_rigid_body(
     trigger: On<Insert, BodyIslandNode>,
     mut commands: Commands,
-    mut query: Query<
-        (&BodyIslandNode, &mut SleepTimer, Has<Sleeping>),
-        Or<(With<Disabled>, Without<Disabled>)>,
-    >,
+    mut query: Query<(&BodyIslandNode, &mut SleepTimer, Has<Sleeping>), AllowDisabled>,
 ) {
     let Ok((body_island, mut sleep_timer, is_sleeping)) = query.get_mut(trigger.entity) else {
         return;
@@ -165,11 +162,7 @@ fn wake_islands_with_sleeping_disabled(
     mut awake_island_bit_vec: ResMut<AwakeIslandBitVec>,
     mut query: Query<
         (&BodyIslandNode, &mut SleepTimer),
-        Or<(
-            With<SleepingDisabled>,
-            With<Disabled>,
-            With<RigidBodyDisabled>,
-        )>,
+        Or<(With<SleepingDisabled>, With<RigidBodyDisabled>)>,
     >,
 ) {
     // Wake up all islands that have a body with `SleepingDisabled`.
@@ -282,7 +275,7 @@ fn sleep_islands(
 #[derive(Resource)]
 struct CachedBodySleepingSystemState(
     SystemState<(
-        SQuery<&'static mut BodyIslandNode, Or<(With<Disabled>, Without<Disabled>)>>,
+        SQuery<&'static mut BodyIslandNode, AllowDisabled>,
         SQuery<&'static RigidBodyColliders>,
         SResMut<PhysicsIslands>,
         SResMut<ContactGraph>,
